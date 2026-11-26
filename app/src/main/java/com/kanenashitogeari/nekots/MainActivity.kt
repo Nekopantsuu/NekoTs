@@ -89,7 +89,9 @@ private fun NekoNavigation() {
     ) { screen ->
         when (screen) {
             Screen.Home -> HomeScreen(
-                onOpenSite = { site -> stack += Screen.Browser(site.url, site) },
+                // 보던 페이지가 있으면 거기서 이어 본다
+                onOpenSite = { site -> stack += Screen.Browser(if (site.canResume) site.lastUrl else site.url, site) },
+                onOpenSiteHome = { site -> stack += Screen.Browser(site.url, site) },
                 onAddSite = { stack += Screen.SiteEdit(editing = null) },
                 onEditSite = { site -> stack += Screen.SiteEdit(editing = site) },
                 onOpenSettings = { stack += Screen.Settings },

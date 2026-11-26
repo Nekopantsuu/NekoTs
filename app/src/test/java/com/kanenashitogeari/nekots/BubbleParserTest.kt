@@ -1,6 +1,11 @@
 package com.kanenashitogeari.nekots
 
 import com.kanenashitogeari.nekots.translate.BubbleFormatException
+import com.kanenashitogeari.nekots.translate.OcrBlock
+import com.kanenashitogeari.nekots.translate.bandsOf
+import com.kanenashitogeari.nekots.translate.dropRepeats
+import com.kanenashitogeari.nekots.translate.mergeBlocks
+import com.kanenashitogeari.nekots.translate.parseAnswer
 import com.kanenashitogeari.nekots.translate.parseBubbles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -80,5 +85,64 @@ class BubbleParserTest {
     fun `JSON이 아니면 형식 오류`() {
         assertThrows(BubbleFormatException::class.java) { parseBubbles("죄송하지만 이 그림은 번역할 수 없습니다.", 100, 100) }
         assertThrows(BubbleFormatException::class.java) { parseBubbles("""{"error":"no"}""", 100, 100) }
+    }
+
+    @Test
+    fun `번호를 붙여 보낸 글 덩이의 번역은 번호로, 모델이 따로 찾은 글은 위치로 읽는다`() {
+        val raw = """{"items":[{"id":1,"dst":"안녕"},{"id":2,"dst":""},{"id":"3","dst":"잘 가"}],
+            "extra":[{"box":[100,200,300,600],"dst":"기기가 못 찾은 글"}]}"""
+        val answer = parseAnswer(raw, 800, 1200)
+
+        assertEquals(mapOf(1 to "안녕", 2 to "", 3 to "잘 가"), answer.byId)
+        assertEquals(listOf("기기가 못 찾은 글"), answer.located.map { it.text })
+        assertEquals(0.2f, answer.located.single().left, 0.001f)
+    }
+
+    @Test
+    fun `따로 찾은 글이 없으면 위치 목록은 비어 있다`() {
+        val answer = parseAnswer("""{"items":[{"id":1,"dst":"가"}],"extra":[]}""", 100, 100)
+        assertEquals(mapOf(1 to "가"), answer.byId)
+        assertTrue(answer.located.isEmpty())
+    }
+
+    @Test
+    fun `한 말풍선의 글이 위아래 두 덩이로 나뉘어 읽히면 합친다`() {
+        val merged = mergeBlocks(
+            listOf(
+                OcrBlock(100, 100, 300, 140, "HOW GOOD TO HAVE", lineHeight = 18),
+                OcrBlock(120, 148, 280, 170, "COME TO OUR TOWN!", lineHeight = 18),
+                // 한참 아래의 다른 말풍선
+                OcrBlock(110, 400, 290, 440, "THANK YOU", lineHeight = 18),
+                // 옆에 나란히 놓인 다른 말풍선(가로로 겹치지 않는다)
+                OcrBlock(500, 110, 700, 150, "WHAT?!", lineHeight = 18),
+            ),
+        )
+        assertEquals(3, merged.size)
+        val joined = merged.first { it.text.startsWith("HOW") }
+        assertEquals("HOW GOOD TO HAVE COME TO OUR TOWN!", joined.text)
+        assertEquals(100, joined.left); assertEquals(100, joined.top)
+        assertEquals(300, joined.right); assertEquals(170, joined.bottom)
+    }
+
+    @Test
+    fun `글자를 읽을 띠 - 겹치게 자르고 그림 끝까지 덮는다`() {
+        assertEquals(listOf(0 until 800), bandsOf(720, 800))   // 띠 하나보다 조금 큰 정도는 통째로
+        val bands = bandsOf(720, 2000)
+        assertEquals(0, bands.first().first)
+        assertEquals(1999, bands.last().last)
+        bands.zipWithNext().forEach { (a, b) -> assertTrue("이웃 띠가 겹친다", b.first < a.last) }
+        assertTrue(bands.all { it.last - it.first + 1 == 720 })
+    }
+
+    @Test
+    fun `겹친 띠에서 두 번 읽힌 글은 큰 쪽만 남긴다`() {
+        val kept = dropRepeats(
+            listOf(
+                OcrBlock(100, 480, 300, 500, "HOW GOOD", lineHeight = 18),              // 윗띠에서 잘려 읽힌 것
+                OcrBlock(100, 480, 300, 540, "HOW GOOD TO HAVE YOU", lineHeight = 18),  // 아랫띠에서 온전히 읽힌 것
+                OcrBlock(400, 900, 600, 940, "THANK YOU", lineHeight = 18),
+            ),
+        )
+        assertEquals(setOf("HOW GOOD TO HAVE YOU", "THANK YOU"), kept.map { it.text }.toSet())
     }
 }

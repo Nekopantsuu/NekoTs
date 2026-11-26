@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun HomeScreen(
     onOpenSite: (Site) -> Unit,
+    onOpenSiteHome: (Site) -> Unit,
     onAddSite: () -> Unit,
     onEditSite: (Site) -> Unit,
     onOpenSettings: () -> Unit,
@@ -124,7 +125,13 @@ fun HomeScreen(
                     )
                 }
                 items(list, key = { it.id }) { site ->
-                    SiteRow(site, onOpen = { onOpenSite(site) }, onEdit = { onEditSite(site) }, onDelete = { deleting = site })
+                    SiteRow(
+                        site,
+                        onOpen = { onOpenSite(site) },
+                        onOpenHome = { onOpenSiteHome(site) },
+                        onEdit = { onEditSite(site) },
+                        onDelete = { deleting = site },
+                    )
                 }
             }
         }
@@ -147,7 +154,7 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SiteRow(site: Site, onOpen: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun SiteRow(site: Site, onOpen: () -> Unit, onOpenHome: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     Panel(Modifier.fillMaxWidth()) {
         Row(
@@ -165,12 +172,26 @@ private fun SiteRow(site: Site, onOpen: () -> Unit, onEdit: () -> Unit, onDelete
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                // 누르면 어디가 열리는지 미리 보여 준다
+                if (site.canResume) {
+                    Text(
+                        "이어 보기 · ${site.lastTitle.ifBlank { site.lastUrl }}",
+                        Modifier.padding(top = 2.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(Icons.Default.MoreVert, contentDescription = "${site.name} 더보기", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (site.canResume) {
+                        DropdownMenuItem(text = { Text("처음 페이지로 열기") }, onClick = { menuOpen = false; onOpenHome() })
+                    }
                     DropdownMenuItem(text = { Text("고치기") }, onClick = { menuOpen = false; onEdit() })
                     DropdownMenuItem(text = { Text("지우기") }, onClick = { menuOpen = false; onDelete() })
                 }

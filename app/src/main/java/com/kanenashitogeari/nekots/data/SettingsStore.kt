@@ -11,6 +11,8 @@ import com.kanenashitogeari.nekots.llm.PROVIDERS
 import com.kanenashitogeari.nekots.llm.Provider
 import com.kanenashitogeari.nekots.llm.langByLabel
 import com.kanenashitogeari.nekots.llm.providerById
+import com.kanenashitogeari.nekots.translate.Script
+import com.kanenashitogeari.nekots.translate.scriptById
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -25,10 +27,17 @@ data class Settings(
     val modelLists: Map<String, List<ModelInfo>> = emptyMap(),
     val customBaseUrl: String = "",
     val targetLang: String = "한국어",
+    /** 원문의 글자 종류(Script.id). 기기에서 글자 위치를 찾을 때 어떤 인식 모델을 쓸지 정한다. */
+    val sourceScript: String = Script.LATIN.id,
     val autoTranslate: Boolean = false,
+    /** 앞 장면의 대사를 문맥으로 함께 보내 이어서 번역한다 */
+    val keepContext: Boolean = true,
+    /** 번역 버튼을 화면 가장자리로 접어 뒀는가 — 페이지의 버튼을 가릴 때 치워 두는 용도 */
+    val buttonHidden: Boolean = false,
 ) {
     val provider: Provider get() = providerById(providerId)
     val lang: Lang get() = langByLabel(targetLang)
+    val script: Script get() = scriptById(sourceScript)
 
     fun modelOf(provider: Provider): String = models[provider.id] ?: provider.suggested.firstOrNull().orEmpty()
     fun keyOf(provider: Provider): String = apiKeys[provider.id].orEmpty()
@@ -51,7 +60,10 @@ class SettingsStore(private val context: Context) {
     private val modelsKey = stringPreferencesKey("models")
     private val customBaseUrlKey = stringPreferencesKey("custom_base_url")
     private val targetLangKey = stringPreferencesKey("target_lang")
+    private val sourceScriptKey = stringPreferencesKey("source_script")
     private val autoTranslateKey = booleanPreferencesKey("auto_translate")
+    private val keepContextKey = booleanPreferencesKey("keep_context")
+    private val buttonHiddenKey = booleanPreferencesKey("button_hidden")
     private fun apiKeyKey(providerId: String) = stringPreferencesKey("api_key_$providerId")
     private fun modelListKey(providerId: String) = stringPreferencesKey("model_list_$providerId")
 
@@ -70,7 +82,10 @@ class SettingsStore(private val context: Context) {
             }.toMap(),
             customBaseUrl = prefs[customBaseUrlKey].orEmpty(),
             targetLang = prefs[targetLangKey] ?: "한국어",
+            sourceScript = prefs[sourceScriptKey] ?: Script.LATIN.id,
             autoTranslate = prefs[autoTranslateKey] ?: false,
+            keepContext = prefs[keepContextKey] ?: true,
+            buttonHidden = prefs[buttonHiddenKey] ?: false,
         )
     }
 
@@ -94,5 +109,8 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setCustomBaseUrl(url: String) = context.dataStore.edit { it[customBaseUrlKey] = url.trim() }
     suspend fun setTargetLang(label: String) = context.dataStore.edit { it[targetLangKey] = label }
+    suspend fun setSourceScript(id: String) = context.dataStore.edit { it[sourceScriptKey] = id }
     suspend fun setAutoTranslate(on: Boolean) = context.dataStore.edit { it[autoTranslateKey] = on }
+    suspend fun setKeepContext(on: Boolean) = context.dataStore.edit { it[keepContextKey] = on }
+    suspend fun setButtonHidden(hidden: Boolean) = context.dataStore.edit { it[buttonHiddenKey] = hidden }
 }

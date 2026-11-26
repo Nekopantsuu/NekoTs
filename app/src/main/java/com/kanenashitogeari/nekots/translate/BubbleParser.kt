@@ -19,36 +19,52 @@ private val BOX_KEYS = listOf("box", "box_2d", "bbox")
 private const val MIN_BOX_SIDE = 0.004f
 
 /**
- * 모델의 답에서 말풍선 목록을 꺼낸다. 프롬프트는 {"items":[{"box":[ymin,xmin,ymax,xmax],"dst":".."}]} 를 요구하지만
- * 모델마다 조금씩 어긴다 — 코드 블록으로 감싸거나, 배열만 주거나, 좌표를 0~1000이 아니라 픽셀이나 0~1로 준다.
- * 그런 차이는 여기서 흡수하고, 아예 JSON이 아니면 BubbleFormatException.
+ * 모델의 답. byId는 "기기가 찾아 번호를 붙여 보낸 글 덩이"의 번역(번호 → 번역, 번역하지 말 것은 빈 글),
+ * located는 모델이 위치까지 직접 알려 준 글(기기가 못 찾은 것).
  */
-fun parseBubbles(raw: String, tileWidth: Int, tileHeight: Int): List<TileBubble> {
+class Answer(val byId: Map<Int, String>, val located: List<TileBubble>)
+
+/**
+ * 모델의 답을 읽는다. 프롬프트가 요구하는 모양은
+ *   {"items":[{"id":1,"dst":".."}], "extra":[{"box":[ymin,xmin,ymax,xmax],"dst":".."}]}
+ * 이지만 모델마다 조금씩 어긴다 — 코드 블록으로 감싸거나, 배열만 주거나, 좌표를 0~1000이 아니라 픽셀이나 0~1로 준다.
+ * 그런 차이는 여기서 흡수하고, 아예 JSON이 아니면 BubbleFormatException.
+ * 번호(id)가 있는 항목은 byId로, 번호 없이 상자(box)가 있는 항목은 어느 배열에 있든 located로 간다.
+ */
+fun parseAnswer(raw: String, tileWidth: Int, tileHeight: Int): Answer {
     val root = extractJson(raw) ?: throw BubbleFormatException()
-    val items: JsonArray = when (root) {
+    val entries: List<JsonElement> = when (root) {
         is JsonArray -> root
-        is JsonObject -> (root["items"] as? JsonArray) ?: root.values.firstNotNullOfOrNull { it as? JsonArray }
-            ?: throw BubbleFormatException()
+        is JsonObject -> {
+            val arrays = root.values.filterIsInstance<JsonArray>()
+            if (arrays.isEmpty()) throw BubbleFormatException()
+            arrays.flatten()
+        }
         else -> throw BubbleFormatException()
     }
 
-    val candidates = items.mapNotNull { item ->
-        val obj = item as? JsonObject ?: return@mapNotNull null
-        val text = TEXT_KEYS.firstNotNullOfOrNull { (obj[it] as? JsonPrimitive)?.contentOrNull }?.trim()
-        val box = BOX_KEYS.firstNotNullOfOrNull { obj[it] as? JsonArray }
-            ?.map { (it as? JsonPrimitive)?.floatOrNull ?: return@mapNotNull null }
-        if (text.isNullOrEmpty() || box == null || box.size != 4) null else box to text
+    val byId = HashMap<Int, String>()
+    val candidates = ArrayList<Pair<List<Float>, String>>()
+    for (entry in entries) {
+        val obj = entry as? JsonObject ?: continue
+        val text = TEXT_KEYS.firstNotNullOfOrNull { (obj[it] as? JsonPrimitive)?.contentOrNull }?.trim().orEmpty()
+        val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+        if (id != null) {
+            byId[id] = text
+            continue
+        }
+        val box = BOX_KEYS.firstNotNullOfOrNull { obj[it] as? JsonArray }?.map { (it as? JsonPrimitive)?.floatOrNull }
+        if (text.isNotEmpty() && box != null && box.size == 4 && box.all { it != null }) candidates += box.filterNotNull() to text
     }
 
     // 좌표 단위는 답 전체를 보고 정한다(상자 하나만 보면 구석의 작은 상자를 잘못 읽는다).
-    val largest = candidates.maxOfOrNull { (box) -> box.max() } ?: return emptyList()
+    val largest = candidates.maxOfOrNull { (box) -> box.max() } ?: return Answer(byId, emptyList())
     val (scaleY, scaleX) = when {
         largest <= 1f -> 1f to 1f
         largest <= 1000f -> 1000f to 1000f
         else -> tileHeight.toFloat() to tileWidth.toFloat()
     }
-
-    return candidates.mapNotNull { (box, text) ->
+    val located = candidates.mapNotNull { (box, text) ->
         val top = (minOf(box[0], box[2]) / scaleY).coerceIn(0f, 1f)
         val bottom = (maxOf(box[0], box[2]) / scaleY).coerceIn(0f, 1f)
         val left = (minOf(box[1], box[3]) / scaleX).coerceIn(0f, 1f)
@@ -56,7 +72,11 @@ fun parseBubbles(raw: String, tileWidth: Int, tileHeight: Int): List<TileBubble>
         if (right - left < MIN_BOX_SIDE || bottom - top < MIN_BOX_SIDE) null
         else TileBubble(left, top, right, bottom, text)
     }
+    return Answer(byId, located)
 }
+
+/** 위치까지 답한 글만 필요할 때 */
+fun parseBubbles(raw: String, tileWidth: Int, tileHeight: Int): List<TileBubble> = parseAnswer(raw, tileWidth, tileHeight).located
 
 private fun extractJson(raw: String): JsonElement? {
     val text = raw.trim()

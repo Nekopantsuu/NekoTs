@@ -43,6 +43,12 @@ android {
         versionName = appVersionName
 
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
+
+        // 글자 인식 라이브러리가 CPU 종류마다 큰 네이티브 파일을 들고 온다. 요즘 폰은 전부 arm64라 그것만 싣는다
+        // (전부 실으면 APK가 몇 배로 커지고, 앱 내 업데이트 때마다 그만큼 내려받는다).
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     signingConfigs {
@@ -104,6 +110,11 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    // 기기 안에서 글자 위치를 찾는다(번역은 LLM이 한다). 모델 파일이 APK에 들어 있어 Play 서비스 없이도 돈다.
+    implementation(libs.mlkit.text.latin)
+    implementation(libs.mlkit.text.japanese)
+    implementation(libs.mlkit.text.chinese)
+    implementation(libs.mlkit.text.korean)
 
     testImplementation(libs.junit)
 

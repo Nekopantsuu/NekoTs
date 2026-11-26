@@ -9,7 +9,7 @@ import java.io.File
 import java.security.MessageDigest
 
 // 프롬프트나 결과 형식을 바꾸면 올린다 — 예전 결과를 다시 쓰지 않게 된다.
-private const val FORMAT_VERSION = 1
+private const val FORMAT_VERSION = 17
 private const val MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
 
 /**

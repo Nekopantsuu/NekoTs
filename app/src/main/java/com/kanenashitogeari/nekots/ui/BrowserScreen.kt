@@ -10,8 +10,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +25,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -59,6 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -66,16 +73,22 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kanenashitogeari.nekots.app
 import com.kanenashitogeari.nekots.browser.BrowserSession
 import com.kanenashitogeari.nekots.data.hostOf
 import com.kanenashitogeari.nekots.data.normalizeUrl
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 /**
  * 만화 사이트를 보는 화면. 위에는 얇은 주소 줄, 오른쪽 아래에는 번역을 켜고 끄는 고양이 버튼.
@@ -93,6 +106,9 @@ fun BrowserScreen(
     val snackbars = remember { SnackbarHostState() }
     var menuOpen by remember { mutableStateOf(false) }
     var editingAddress by remember { mutableStateOf(false) }
+    val app = context.app
+    // null은 아직 읽는 중 — 그동안은 버튼을 그리지 않는다(숨겨 둔 버튼이 잠깐 나왔다 들어가지 않게)
+    val buttonHidden by remember { app.settings.settings.map { it.buttonHidden } }.collectAsStateWithLifecycle(initialValue = null)
 
     // 뒤로 가기는 페이지 안에서 먼저 쓰고, 더 갈 곳이 없으면 화면을 닫는다
     BackHandler(enabled = session.canGoBack) { session.webView.goBack() }
@@ -162,6 +178,14 @@ fun BrowserScreen(
                         enabled = session.translating,
                         onClick = { menuOpen = false; session.retranslate() },
                     )
+                    DropdownMenuItem(
+                        text = { Text(if (buttonHidden == true) "번역 버튼 보이기" else "번역 버튼 숨기기") },
+                        onClick = {
+                            menuOpen = false
+                            val hide = buttonHidden != true
+                            app.scope.launch { app.settings.setButtonHidden(hide) }
+                        },
+                    )
                     DropdownMenuItem(text = { Text("주소 복사") }, onClick = {
                         menuOpen = false
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -197,7 +221,7 @@ fun BrowserScreen(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            TranslateButton(session, Modifier.align(Alignment.BottomEnd).padding(16.dp))
+            TranslateButton(session, buttonHidden, Modifier.align(Alignment.BottomEnd).padding(bottom = BUTTON_BOTTOM))
             SnackbarHost(snackbars, Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp))
         }
     }
@@ -211,62 +235,115 @@ fun BrowserScreen(
     }
 }
 
+private val BUTTON_SIZE = 52.dp
+private val BUTTON_MARGIN = 12.dp
+// 사이트의 아래쪽 메뉴(이전·다음 화)와 겹치지 않게 조금 올려 둔다
+private val BUTTON_BOTTOM = 72.dp
+// 버튼을 오른쪽으로 이만큼 밀면 숨는다
+private val HIDE_SWIPE = 20.dp
+
 /**
- * 번역 스위치. 꺼져 있으면 조는 고양이, 켜면 눈을 뜨고, 번역하는 동안은 눈이 좌우로 움직인다.
+ * 번역 스위치. 꺼져 있으면 조는 고양이, 켜면 눈을 뜨고, 번역하는 동안은 눈이 좌우로 움직이며 남은 장 수가 붙는다.
  * 켜진 채로 길게 누르고 있으면 그동안 원문이 보인다.
+ *
+ * 페이지의 버튼을 가릴 때는 숨길 수 있다: 버튼을 오른쪽으로 밀거나 메뉴에서 "번역 버튼 숨기기".
+ * 숨기면 화면 오른쪽 끝에 가는 손잡이만 남고, 손잡이를 누르면 다시 나온다. 숨겨도 번역은 하던 대로 계속된다.
+ * hidden이 null이면 아직 설정을 읽는 중이다.
  */
 @Composable
-private fun TranslateButton(session: BrowserSession, modifier: Modifier = Modifier) {
+private fun TranslateButton(session: BrowserSession, hidden: Boolean?, modifier: Modifier = Modifier) {
+    val app = LocalContext.current.app
     val on = session.translating
     val busy = on && session.working > 0
     val container = if (on) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.inverseSurface
     val content = if (on) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.inverseOnSurface
+    fun setHidden(hide: Boolean) {
+        app.scope.launch { app.settings.setButtonHidden(hide) }
+    }
 
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        AnimatedVisibility(visible = busy, enter = fadeIn(), exit = fadeOut()) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.86f)) {
-                Text(
-                    "번역 중 ${session.working}",
-                    Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                )
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+        // 숨겼을 때 남는 손잡이. 번역이 켜져 있으면 감색이라 상태는 알 수 있다.
+        AnimatedVisibility(visible = hidden == true, enter = fadeIn(), exit = fadeOut()) {
+            Surface(
+                modifier = Modifier
+                    .size(width = 18.dp, height = BUTTON_SIZE)
+                    .semantics { contentDescription = "번역 버튼 보이기" }
+                    .clickable { setHidden(false) },
+                shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp),
+                color = container.copy(alpha = 0.78f),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("‹", color = content, style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Surface(
-            modifier = Modifier
-                .size(56.dp)
-                .semantics {
-                    role = Role.Switch
-                    contentDescription = if (on) "번역 끄기. 길게 누르면 원문 보기" else "번역 켜기"
-                }
-                .pointerInput(on) {
-                    detectTapGestures(
-                        onTap = { session.setTranslating(!on) },
-                        onLongPress = { if (on) session.peekOriginal(true) },
-                        onPress = {
-                            tryAwaitRelease()
-                            session.peekOriginal(false)
-                        },
-                    )
-                },
-            shape = CircleShape,
-            color = container,
-            shadowElevation = 6.dp,
+
+        AnimatedVisibility(
+            visible = hidden == false,
+            enter = slideInHorizontally { it } + fadeIn(),
+            exit = slideOutHorizontally { it } + fadeOut(),
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                CatFace(
-                    Modifier.size(32.dp),
-                    fur = content,
-                    eyes = container,
-                    accent = if (on) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.secondary,
-                    mood = when {
-                        busy -> CatMood.Working
-                        on -> CatMood.Awake
-                        else -> CatMood.Asleep
-                    },
-                )
+            Box(Modifier.padding(end = BUTTON_MARGIN, top = 6.dp, start = 6.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .size(BUTTON_SIZE)
+                        .semantics {
+                            role = Role.Switch
+                            contentDescription = if (on) "번역 끄기. 길게 누르면 원문 보기" else "번역 켜기"
+                        }
+                        .pointerInput(Unit) {
+                            var pushed = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { pushed = 0f },
+                                onDragEnd = { if (pushed > HIDE_SWIPE.toPx()) setHidden(true) },
+                            ) { change, amount ->
+                                change.consume()
+                                pushed += amount
+                            }
+                        }
+                        .pointerInput(on) {
+                            detectTapGestures(
+                                onTap = { session.setTranslating(!on) },
+                                onLongPress = { if (on) session.peekOriginal(true) },
+                                onPress = {
+                                    tryAwaitRelease()
+                                    session.peekOriginal(false)
+                                },
+                            )
+                        },
+                    shape = CircleShape,
+                    color = container,
+                    shadowElevation = 6.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        CatFace(
+                            Modifier.size(30.dp),
+                            fur = content,
+                            eyes = container,
+                            accent = if (on) MaterialTheme.colorScheme.inverseSurface else MaterialTheme.colorScheme.secondary,
+                            mood = when {
+                                busy -> CatMood.Working
+                                on -> CatMood.Awake
+                                else -> CatMood.Asleep
+                            },
+                        )
+                    }
+                }
+                // 번역이 남은 그림 수
+                if (busy) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                    ) {
+                        Text(
+                            session.working.toString(),
+                            Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                        )
+                    }
+                }
             }
         }
     }
@@ -274,10 +351,13 @@ private fun TranslateButton(session: BrowserSession, modifier: Modifier = Modifi
 
 @Composable
 private fun AddressDialog(current: String, onDismiss: () -> Unit, onGo: (String) -> Unit) {
-    var text by remember { mutableStateOf(current) }
+    // 열자마자 주소 전체를 선택해 둔다 — 바로 치면 새 주소로 바뀐다(브라우저 주소 줄과 같은 동작)
+    var field by remember { mutableStateOf(TextFieldValue(current, selection = TextRange(0, current.length))) }
     var invalid by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     fun go() {
-        val address = normalizeUrl(text)
+        val address = normalizeUrl(field.text)
         if (address == null) invalid = true else onGo(address)
     }
     AlertDialog(
@@ -285,8 +365,9 @@ private fun AddressDialog(current: String, onDismiss: () -> Unit, onGo: (String)
         title = { Text("주소로 이동") },
         text = {
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it; invalid = false },
+                value = field,
+                onValueChange = { field = it; invalid = false },
+                modifier = Modifier.focusRequester(focus),
                 singleLine = true,
                 isError = invalid,
                 supportingText = if (invalid) ({ Text("주소를 다시 확인해 주세요.") }) else null,

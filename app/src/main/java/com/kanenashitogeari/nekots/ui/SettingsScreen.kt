@@ -68,6 +68,7 @@ import com.kanenashitogeari.nekots.llm.ModelInfo
 import com.kanenashitogeari.nekots.llm.PROVIDERS
 import com.kanenashitogeari.nekots.llm.Provider
 import com.kanenashitogeari.nekots.llm.TARGET_LANGS
+import com.kanenashitogeari.nekots.translate.Script
 import com.kanenashitogeari.nekots.update.UpdateState
 import kotlinx.coroutines.launch
 
@@ -376,9 +377,38 @@ private fun ModelRow(title: String, detail: String?, selected: Boolean, enabled:
 private fun TranslationSection(settings: Settings) {
     val app = LocalContext.current.app
     var pickingLang by remember { mutableStateOf(false) }
+    var pickingScript by remember { mutableStateOf(false) }
 
     Panel(Modifier.fillMaxWidth()) {
         Column {
+            Box {
+                Row(
+                    Modifier.fillMaxWidth().clickable { pickingScript = true }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("원문 언어", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            "보는 만화의 언어에 맞추면 말풍선 위치를 정확하게 찾아요.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(settings.script.label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
+                }
+                DropdownMenu(expanded = pickingScript, onDismissRequest = { pickingScript = false }) {
+                    Script.entries.forEach { script ->
+                        DropdownMenuItem(
+                            text = { Text(script.label) },
+                            onClick = {
+                                pickingScript = false
+                                app.scope.launch { app.settings.setSourceScript(script.id) }
+                            },
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Box {
                 Row(
                     Modifier.fillMaxWidth().clickable { pickingLang = true }.padding(horizontal = 16.dp, vertical = 16.dp),
@@ -412,6 +442,22 @@ private fun TranslationSection(settings: Settings) {
                 Switch(
                     checked = settings.autoTranslate,
                     onCheckedChange = { on -> app.scope.launch { app.settings.setAutoTranslate(on) } },
+                    colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.secondary),
+                )
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("앞 장면에 이어서 번역", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "앞 대사를 함께 보내 이름과 말투가 장면마다 달라지지 않게 해요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings.keepContext,
+                    onCheckedChange = { on -> app.scope.launch { app.settings.setKeepContext(on) } },
                     colors = SwitchDefaults.colors(checkedTrackColor = MaterialTheme.colorScheme.secondary),
                 )
             }

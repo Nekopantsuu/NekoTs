@@ -63,12 +63,14 @@ fun SiteEditScreen(editing: Site?, initialUrl: String, initialName: String, onDo
                 urlError = "이미 등록한 주소예요."
                 return@launch
             }
+            val newName = name.trim().ifEmpty { hostOf(normalized) }
             app.sites.save(
-                Site(
-                    id = editing?.id ?: SiteStore.newId(),
-                    name = name.trim().ifEmpty { hostOf(normalized) },
-                    url = normalized,
-                ),
+                when {
+                    editing == null -> Site(id = SiteStore.newId(), name = newName, url = normalized)
+                    // 다른 사이트로 바꿨으면 예전 사이트에서 보던 페이지는 버린다
+                    hostOf(editing.url) != hostOf(normalized) -> Site(id = editing.id, name = newName, url = normalized)
+                    else -> editing.copy(name = newName, url = normalized)
+                },
             )
             onDone()
         }

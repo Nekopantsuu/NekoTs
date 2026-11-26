@@ -76,8 +76,13 @@ class LlmClient(private val http: OkHttpClient) {
             }
             if (withExtras) {
                 putJsonObject("response_format") { put("type", "json_object") }
-                // Gemini 3 이상은 생각(thinking)을 끌 수 없다. 글자 읽기에는 깊은 추론이 필요 없으니 가장 낮게 둔다.
-                if (config.provider.id == "google") put("reasoning_effort", "low")
+                // 추론(thinking)은 답을 몇 배 느리게 한다. 글자를 읽고 옮기는 데는 깊은 추론이 필요 없으니 끄거나 가장 낮춘다.
+                when (config.provider.id) {
+                    // Gemini 3 이상과 GPT 추론 모델은 끌 수 없어 가장 낮은 단계로
+                    "google", "openai" -> put("reasoning_effort", "low")
+                    // DeepSeek은 기본이 "켜짐, 높음"이다. thinking이 reasoning_effort보다 우선한다(2026-11 문서).
+                    "deepseek" -> putJsonObject("thinking") { put("type", "disabled") }
+                }
             }
         }
 

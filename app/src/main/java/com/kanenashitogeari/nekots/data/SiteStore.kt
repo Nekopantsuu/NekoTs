@@ -21,8 +21,20 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "ne
 
 val LenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
+/**
+ * lastUrl·lastTitle: 이 사이트에서 마지막으로 보던 페이지. 다음에 열면 거기서 이어 본다(없으면 빈 글).
+ */
 @Serializable
-data class Site(val id: String, val name: String, val url: String)
+data class Site(
+    val id: String,
+    val name: String,
+    val url: String,
+    val lastUrl: String = "",
+    val lastTitle: String = "",
+) {
+    /** 이어 볼 페이지가 따로 있는가(등록한 주소 그대로면 이어 볼 것이 없다) */
+    val canResume: Boolean get() = lastUrl.isNotEmpty() && lastUrl.trimEnd('/') != url.trimEnd('/')
+}
 
 /** 내가 등록한 만화 사이트 목록. 몇십 개 수준이라 통째로 JSON 한 줄로 저장한다. */
 class SiteStore(private val context: Context) {
@@ -38,6 +50,18 @@ class SiteStore(private val context: Context) {
                 if (current.any { it.id == site.id }) current.map { if (it.id == site.id) site else it }
                 else current + site
             prefs[key] = LenientJson.encodeToString(updated)
+        }
+    }
+
+    /** 보던 페이지를 기억해 둔다. 그 사이 사이트가 지워졌으면 아무 일도 없다. */
+    suspend fun saveLastPage(siteId: String, pageUrl: String, pageTitle: String) {
+        context.dataStore.edit { prefs ->
+            val current = decode(prefs[key])
+            val site = current.firstOrNull { it.id == siteId } ?: return@edit
+            if (site.lastUrl == pageUrl && site.lastTitle == pageTitle) return@edit
+            prefs[key] = LenientJson.encodeToString(
+                current.map { if (it.id == siteId) it.copy(lastUrl = pageUrl, lastTitle = pageTitle) else it },
+            )
         }
     }
 

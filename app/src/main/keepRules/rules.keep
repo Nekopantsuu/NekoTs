@@ -2,3 +2,13 @@
 -keepclassmembers class com.kanenashitogeari.nekots.browser.PageBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+
+# 글자 인식(ML Kit). 이 라이브러리는 부품을 이름으로 찾아 만들고(ComponentRegistrar의 빈 생성자), 네이티브 코드가
+# 자바 클래스를 이름으로 부른다. 줄이기(R8)가 그것들을 지우면 배포판에서만 인식기가 뜨지 않는다 — 디버그판에서는 멀쩡해서
+# 놓치기 쉽다(실제로 그랬다: "NoSuchMethodException: VisionCommonRegistrar.<init>").
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.internal.mlkit_** { *; }
+-keep class com.google.android.libraries.vision.** { *; }
+-keepclasseswithmembernames class * { native <methods>; }
