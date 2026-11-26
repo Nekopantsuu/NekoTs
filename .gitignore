@@ -1,0 +1,14 @@
+*.iml
+.gradle
+.kotlin
+/local.properties
+/.idea
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+# 서명 키와 비밀번호 — 절대 올리지 않는다(잃어버리면 앱 내 업데이트가 끊긴다. 따로 백업할 것)
+/keystore.properties
+/release.keystore
+/dist

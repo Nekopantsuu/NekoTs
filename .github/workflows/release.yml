@@ -1,0 +1,100 @@
+# 태그(v1.2.3)를 밀면 서명된 APK를 만들어 GitHub 릴리스에 올린다.
+# 앱은 이 저장소의 최신 릴리스를 보고 새 버전을 알아챈다(app/.../update/Updater.kt).
+#
+# 저장소 Settings → Secrets and variables → Actions 에 넣어 둘 값:
+#   KEYSTORE_BASE64    release.keystore 를 base64 한 줄로 만든 값
+#   KEYSTORE_PASSWORD  키스토어 비밀번호
+#   KEY_ALIAS          키 별칭
+#   KEY_PASSWORD       키 비밀번호
+# 서명 키가 바뀌면 이미 깔린 앱 위에 설치되지 않는다 — 처음 만든 키를 계속 써야 한다.
+name: Release
+run-name: NekoTs ${{ github.ref_name }} 배포
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # 릴리스 설명을 만들려면 지난 태그까지의 기록이 필요하다
+
+      - name: 태그에서 버전 읽기
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}$ ]]; then
+            echo "태그는 v1.2.3 꼴이어야 합니다(각 자리 0~99): $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          echo "name=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: 서명 키 준비
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # 무엇이 잘못됐는지 실행 요약에 바로 보이게 ::error:: 로 남긴다(값은 찍지 않는다)
+          missing=""
+          if [ -z "$KEYSTORE_BASE64" ]; then missing="$missing KEYSTORE_BASE64"; fi
+          if [ -z "$KEYSTORE_PASSWORD" ]; then missing="$missing KEYSTORE_PASSWORD"; fi
+          if [ -z "$KEY_ALIAS" ]; then missing="$missing KEY_ALIAS"; fi
+          if [ -z "$KEY_PASSWORD" ]; then missing="$missing KEY_PASSWORD"; fi
+          if [ -n "$missing" ]; then
+            echo "::error::저장소 시크릿이 없거나 비어 있습니다:$missing"
+            exit 1
+          fi
+          # 붙여 넣다 섞인 줄바꿈·공백은 걷어내고 푼다
+          if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > release.keystore; then
+            echo "::error::KEYSTORE_BASE64 값을 풀 수 없습니다. base64 -i release.keystore 의 출력을 그대로 넣었는지 확인하세요."
+            exit 1
+          fi
+          if ! keytool -list -keystore release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::키스토어를 열 수 없습니다. KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS 값을 확인하세요."
+            exit 1
+          fi
+          {
+            echo "storeFile=release.keystore"
+            echo "storePassword=$KEYSTORE_PASSWORD"
+            echo "keyAlias=$KEY_ALIAS"
+            echo "keyPassword=$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: 테스트 후 배포판 빌드
+        env:
+          NEKO_VERSION: ${{ steps.version.outputs.name }}
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease
+
+      - name: APK 이름 붙이기
+        run: cp app/build/outputs/apk/release/app-release.apk "NekoTs-${{ steps.version.outputs.name }}.apk"
+
+      # 지난 버전 이후의 커밋 제목이 곧 릴리스 설명이고, 앱의 업데이트 안내에 그대로 보인다
+      - name: 릴리스 설명 만들기
+        run: |
+          previous=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -n "$previous" ]; then
+            git log --format='- %s' "$previous..$GITHUB_REF_NAME" > notes.md
+          else
+            echo "첫 버전입니다." > notes.md
+          fi
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: NekoTs ${{ steps.version.outputs.name }}
+          body_path: notes.md
+          files: NekoTs-${{ steps.version.outputs.name }}.apk

@@ -1,0 +1,4 @@
+# 웹 페이지의 스크립트가 이름으로 부르는 메서드라 이름이 바뀌면 안 된다.
+-keepclassmembers class com.kanenashitogeari.nekots.browser.PageBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

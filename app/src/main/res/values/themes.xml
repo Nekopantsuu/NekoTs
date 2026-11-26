@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 첫 프레임이 뜨기 전 배경. 실제 색은 Compose 테마(ui/theme)가 정한다. -->
+    <style name="Theme.NekoTs" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+</resources>
