@@ -6,6 +6,7 @@ import com.kanenashitogeari.nekots.data.SettingsStore
 import com.kanenashitogeari.nekots.data.SiteStore
 import com.kanenashitogeari.nekots.llm.LlmClient
 import com.kanenashitogeari.nekots.translate.Ocr
+import com.kanenashitogeari.nekots.translate.TextDetector
 import com.kanenashitogeari.nekots.translate.TranslationCache
 import com.kanenashitogeari.nekots.translate.Translator
 import com.kanenashitogeari.nekots.update.Updater
@@ -29,7 +30,7 @@ class NekoApp : Application() {
     val settings by lazy { SettingsStore(this) }
     val llm by lazy { LlmClient(http) }
     val translationCache by lazy { TranslationCache(File(cacheDir, "translations")) }
-    val translator by lazy { Translator(llm, translationCache, Ocr()) }
+    val translator by lazy { Translator(llm, translationCache, Ocr(TextDetector(this))) }
     val updater by lazy { Updater(this, http) }
 }
 

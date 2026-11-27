@@ -33,7 +33,7 @@ data class OcrBlock(val left: Int, val top: Int, val right: Int, val bottom: Int
  * 번역이 말풍선 밖에 찍히곤 했다. 위치는 이쪽이 훨씬 정확하므로 위치는 여기서 얻고 번역만 모델에 맡긴다.
  * 읽어 낸 글자 자체는 틀릴 수 있다(만화 글씨체) — 모델에게 "어느 덩이인지" 알려 주는 용도로만 쓴다.
  */
-class Ocr {
+class Ocr(private val detector: TextDetector? = null) {
     private val recognizers = HashMap<Script, TextRecognizer>()
     // 한 번에 한 장씩만 읽는다 — 키운 그림이 수십 MB라 여러 장을 동시에 올리면 메모리가 모자란다
     private val oneAtATime = Mutex()
@@ -89,8 +89,62 @@ class Ocr {
                         )
                     }
             }
-            dropRepeats(all)
+            val blocks = dropRepeats(all)
+            blocks + missedBy(recognizer, image, blocks, script)
         }
+    }
+
+    /**
+     * 보조 검출기가 찾았는데 위에서 못 읽은 자리를 작게 떼어 다시 읽는다. 거기서 글이 읽히면 글 덩이로 돌려준다.
+     * 보조 검출기는 "여기 글이 있을지 모른다"고 후보만 대고, 글인지와 정확한 범위는 가까이서 읽은 주 인식기가 정한다:
+     * 보조 검출기는 집중선이나 머리카락 같은 무늬도 높은 확률로 글이라 하고(확률로는 못 가른다), 그런 줄이 진짜 글줄과
+     * 한 자리로 묶여 범위가 부풀기도 한다. 그래서 덩이의 상자는 그 자리 안에서 실제로 읽힌 범위만으로 잡는다.
+     */
+    private fun missedBy(recognizer: TextRecognizer, image: Bitmap, found: List<OcrBlock>, script: Script): List<OcrBlock> {
+        val detector = detector ?: return emptyList()
+        val started = System.currentTimeMillis()
+        val lines = detector.detect(image)
+        val detected = System.currentTimeMillis()
+        val places = missedPlaces(lines, found, image.width)
+        // 알파벳은 무늬에서도 한두 글자가 지어 읽힌다("AV"). 한 글자가 한 낱말인 문자는 둘이면 충분하다.
+        val minLetters = if (script == Script.LATIN) MIN_READ_LETTERS_LATIN else MIN_READ_LETTERS
+        val read = places.mapNotNull { place ->
+            val margin = place.lineHeight
+            val left = (place.left - margin).coerceAtLeast(0)
+            val top = (place.top - margin).coerceAtLeast(0)
+            val right = (place.right + margin).coerceAtMost(image.width - 1)
+            val bottom = (place.bottom + margin).coerceAtMost(image.height - 1)
+            if (right - left < MIN_CLOSE_PX || bottom - top < MIN_CLOSE_PX) return@mapNotNull null
+            // 그 자리 안에서 읽힌 덩이만 받는다(여유로 함께 떼어 낸 둘레의 글은 그 자리의 것이 아니다)
+            val inside = readPiece(recognizer, Bitmap.createBitmap(image, left, top, right - left + 1, bottom - top + 1))
+                .map { it.copy(left = it.left + left, right = it.right + left, top = it.top + top, bottom = it.bottom + top) }
+                .filter { block ->
+                    val overlapX = minOf(place.right, block.right) - maxOf(place.left, block.left)
+                    val overlapY = minOf(place.bottom, block.bottom) - maxOf(place.top, block.top)
+                    overlapX > 0 && overlapY > 0 &&
+                        overlapX.toLong() * overlapY * 2 >= (block.right - block.left).toLong() * (block.bottom - block.top)
+                }
+                .sortedBy { it.top }
+            val text = inside.joinToString(" ") { it.text }
+            val confirmed = text.count { it.isLetterOrDigit() } >= minLetters
+            if (TRACE) {
+                Log.i("NekoTs", "  [추적] 보조 검출 자리 (${place.left},${place.top})-(${place.right},${place.bottom}): '${text.take(24)}' → ${if (confirmed) "받음" else "버림"}")
+            }
+            if (!confirmed) return@mapNotNull null
+            OcrBlock(
+                maxOf(place.left, inside.minOf { it.left }), maxOf(place.top, inside.minOf { it.top }),
+                minOf(place.right, inside.maxOf { it.right }), minOf(place.bottom, inside.maxOf { it.bottom }),
+                text, inside.maxOf { it.lineHeight },
+            )
+        }
+        if (lines.isNotEmpty()) {
+            Log.i(
+                "NekoTs",
+                "  보조 검출: 글줄 ${lines.size}, 못 읽었던 자리 ${places.size}, 그중 읽힘 ${read.size} " +
+                    "(검출 ${detected - started}ms, 다시 읽기 ${System.currentTimeMillis() - detected}ms)",
+            )
+        }
+        return read
     }
 
     /**
@@ -100,25 +154,35 @@ class Ocr {
     suspend fun readClose(piece: Bitmap, script: Script): List<OcrBlock> = oneAtATime.withLock {
         withContext(Dispatchers.Default) {
             val recognizer = runCatching { recognizerFor(script) }.getOrNull() ?: return@withContext emptyList()
-            val scale = (READ_WIDTH.toFloat() / piece.width).coerceIn(1f, MAX_CLOSE_ENLARGE)
-            val enlarged = Bitmap.createScaledBitmap(piece, (piece.width * scale).toInt(), (piece.height * scale).toInt(), true)
-            val shrink = piece.width.toFloat() / enlarged.width
-            runCatching { Tasks.await(recognizer.process(InputImage.fromBitmap(enlarged, 0))) }
-                .getOrNull()?.textBlocks.orEmpty()
-                .mapNotNull { block ->
-                    val box = block.boundingBox ?: return@mapNotNull null
-                    val text = block.text.replace('\n', ' ').trim()
-                    val lineHeights = block.lines.mapNotNull { it.boundingBox?.height() }.sorted()
-                    if (text.isEmpty() || lineHeights.isEmpty()) null
-                    else OcrBlock(
-                        (box.left * shrink).toInt(), (box.top * shrink).toInt(),
-                        (box.right * shrink).toInt(), (box.bottom * shrink).toInt(),
-                        text, (lineHeights[lineHeights.size / 2] * shrink).toInt().coerceAtLeast(1),
-                    )
-                }
+            readPiece(recognizer, piece)
         }
     }
+
+    /** 작은 조각 하나를 키워서 읽는다(좌표는 조각 기준). 차례(oneAtATime)는 부르는 쪽이 잡고 있어야 한다. */
+    private fun readPiece(recognizer: TextRecognizer, piece: Bitmap): List<OcrBlock> {
+        val scale = (READ_WIDTH.toFloat() / piece.width).coerceIn(1f, MAX_CLOSE_ENLARGE)
+        val enlarged = Bitmap.createScaledBitmap(piece, (piece.width * scale).toInt(), (piece.height * scale).toInt(), true)
+        val shrink = piece.width.toFloat() / enlarged.width
+        return runCatching { Tasks.await(recognizer.process(InputImage.fromBitmap(enlarged, 0))) }
+            .getOrNull()?.textBlocks.orEmpty()
+            .mapNotNull { block ->
+                val box = block.boundingBox ?: return@mapNotNull null
+                val text = block.text.replace('\n', ' ').trim()
+                val lineHeights = block.lines.mapNotNull { it.boundingBox?.height() }.sorted()
+                if (text.isEmpty() || lineHeights.isEmpty()) null
+                else OcrBlock(
+                    (box.left * shrink).toInt(), (box.top * shrink).toInt(),
+                    (box.right * shrink).toInt(), (box.bottom * shrink).toInt(),
+                    text, (lineHeights[lineHeights.size / 2] * shrink).toInt().coerceAtLeast(1),
+                )
+            }
+    }
 }
+
+// 다시 읽을 조각의 최소 크기(픽셀)와, 읽힌 것으로 치는 최소 글자 수
+private const val MIN_CLOSE_PX = 12
+private const val MIN_READ_LETTERS = 2
+private const val MIN_READ_LETTERS_LATIN = 3
 
 // 가까이서 다시 읽을 때는 더 크게 키운다
 private const val MAX_CLOSE_ENLARGE = 4f
@@ -170,10 +234,16 @@ fun dropRepeats(blocks: List<OcrBlock>): List<OcrBlock> {
 // 위아래로 놓인 두 덩이의 간격이 글줄 높이의 이 배수 이하고 가로로 이만큼 겹치면 한 말풍선의 글로 본다
 private const val MERGE_GAP = 0.9f
 private const val MERGE_OVERLAP = 0.5f
+// 한 말풍선의 글은 글자 크기가 같다. 글줄 높이가 이 배수 넘게 다르면 다른 글이다(대사 위에 걸쳐 그린 큰 효과음 등).
+private const val MERGE_MAX_SIZE_RATIO = 2f
 
 /**
  * 한 말풍선의 글이 두 덩이로 나뉘어 읽힌 것을 합친다(줄 간격이 조금 넓거나 줄마다 길이가 크게 다르면 나뉜다).
  * 나뉜 채로 번역하면 문장이 토막 난다. 위에서 아래로 가며, 바로 아래에 붙어 있고 가로로 겹치는 덩이를 잇는다.
+ *
+ * 글자 크기가 크게 다른 덩이는 잇지 않는다. 말풍선 바로 위에 큰 효과음이 겹쳐 그려져 있으면 간격이 0이라 대사와 한 덩이가
+ * 되는데, 그러면 상자가 말풍선 밖으로 나가 말풍선을 못 찾고, 효과음째 지워진 자리에 번역이 찍힌다.
+ * 다만 글자가 없는 줄("...", "?!")은 높이가 작게 읽히므로 크기를 따지지 않고 잇는다.
  */
 fun mergeBlocks(blocks: List<OcrBlock>): List<OcrBlock> {
     val merged = ArrayList<OcrBlock>()
@@ -182,8 +252,13 @@ fun mergeBlocks(blocks: List<OcrBlock>): List<OcrBlock> {
             val gap = block.top - above.bottom
             val overlap = minOf(above.right, block.right) - maxOf(above.left, block.left)
             val narrower = minOf(above.right - above.left, block.right - block.left)
-            gap <= maxOf(above.lineHeight, block.lineHeight) * MERGE_GAP &&
-                gap >= -minOf(above.lineHeight, block.lineHeight) &&
+            val taller = maxOf(above.lineHeight, block.lineHeight)
+            val shorter = minOf(above.lineHeight, block.lineHeight)
+            val sameSize = taller <= shorter * MERGE_MAX_SIZE_RATIO ||
+                above.text.none { it.isLetterOrDigit() } || block.text.none { it.isLetterOrDigit() }
+            sameSize &&
+                gap <= taller * MERGE_GAP &&
+                gap >= -shorter &&
                 overlap >= narrower * MERGE_OVERLAP
         }
         if (index < 0) {

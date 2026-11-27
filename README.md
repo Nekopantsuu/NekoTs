@@ -58,3 +58,8 @@ app/src/main/
 
 번역은 그림을 읽을 수 있는(vision) 모델만 된다. 모델 이름은 자주 바뀌므로 설정의 "목록 불러오기"로
 그 키가 지금 쓸 수 있는 모델을 받아 고르는 것이 안전하다.
+
+## 함께 들어 있는 것
+
+- `app/src/main/assets/text_det.onnx` — 글줄 검출 모델 PP-OCRv5 mobile det([PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR), Apache-2.0). 주 인식기(ML Kit)가 놓친 대사 자리를 찾는 데만 쓴다.
+- ONNX Runtime(MIT)으로 그 모델을 돌린다. 버전은 1.22.0에 묶어 둔다 — 1.30부터 들어간 사용 통계 전송 코드가 없는 버전이다(`gradle/libs.versions.toml` 주석 참고).

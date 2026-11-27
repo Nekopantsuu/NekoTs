@@ -11,6 +11,10 @@ okhttp = "4.12.0"
 datastore = "1.1.1"
 junit = "4.13.2"
 mlkitText = "16.0.1"
+# 일부러 옛 버전에 묶어 둔다. 1.30부터는 사용 통계를 보내는 코드(1DS 원격 측정: 앱 시작 때 뜨는 provider,
+# 인터넷·네트워크 상태 권한)가 들어 있다 — 이 앱은 어디에도 통계를 보내지 않는다. 1.22.0에는 그 코드가 없고
+# 크기도 절반이다(arm64 18MB, 1.32.0은 36MB). 올릴 때는 AAR의 AndroidManifest.xml과 telemetry 클래스를 먼저 확인할 것.
+onnxruntime = "1.22.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -33,6 +37,7 @@ mlkit-text-latin = { group = "com.google.mlkit", name = "text-recognition", vers
 mlkit-text-japanese = { group = "com.google.mlkit", name = "text-recognition-japanese", version.ref = "mlkitText" }
 mlkit-text-chinese = { group = "com.google.mlkit", name = "text-recognition-chinese", version.ref = "mlkitText" }
 mlkit-text-korean = { group = "com.google.mlkit", name = "text-recognition-korean", version.ref = "mlkitText" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

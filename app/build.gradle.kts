@@ -115,6 +115,8 @@ dependencies {
     implementation(libs.mlkit.text.japanese)
     implementation(libs.mlkit.text.chinese)
     implementation(libs.mlkit.text.korean)
+    // 보조 글 검출 모델(assets/text_det.onnx)을 돌린다
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
 

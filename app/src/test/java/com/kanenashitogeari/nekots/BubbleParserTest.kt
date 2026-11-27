@@ -125,6 +125,29 @@ class BubbleParserTest {
     }
 
     @Test
+    fun `대사 위에 걸쳐 그린 큰 효과음은 대사와 합치지 않는다`() {
+        val merged = mergeBlocks(
+            listOf(
+                // 효과음이 말풍선 윗부분에 겹쳐 있다(간격이 없다)
+                OcrBlock(190, 600, 440, 700, "CLACK", lineHeight = 100),
+                OcrBlock(140, 690, 300, 730, "OKAY, TIME TO GO! I'M HEADING OUT!", lineHeight = 17),
+            ),
+        )
+        assertEquals(listOf("CLACK", "OKAY, TIME TO GO! I'M HEADING OUT!"), merged.map { it.text })
+    }
+
+    @Test
+    fun `글자 없이 점만 있는 줄은 높이가 작아도 앞 대사에 잇는다`() {
+        val merged = mergeBlocks(
+            listOf(
+                OcrBlock(100, 100, 300, 140, "I THOUGHT SO", lineHeight = 18),
+                OcrBlock(180, 146, 220, 152, "...", lineHeight = 5),
+            ),
+        )
+        assertEquals(listOf("I THOUGHT SO ..."), merged.map { it.text })
+    }
+
+    @Test
     fun `글자를 읽을 띠 - 겹치게 자르고 그림 끝까지 덮는다`() {
         assertEquals(listOf(0 until 800), bandsOf(720, 800))   // 띠 하나보다 조금 큰 정도는 통째로
         val bands = bandsOf(720, 2000)

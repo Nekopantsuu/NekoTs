@@ -12,3 +12,6 @@
 -keep class com.google.android.gms.internal.mlkit_** { *; }
 -keep class com.google.android.libraries.vision.** { *; }
 -keepclasseswithmembernames class * { native <methods>; }
+
+# 보조 글 검출(ONNX Runtime). 네이티브 코드가 자바 클래스와 필드를 이름으로 찾는다.
+-keep class ai.onnxruntime.** { *; }
